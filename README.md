@@ -1,185 +1,125 @@
-# Coconut
+# Coconut Experiments
 
-The code base is the official implementation of [Training Large Language Models to Reason in a Continuous Latent Space](https://arxiv.org/abs/2412.06769).
+Experiments with Meta's [Coconut](https://github.com/facebookresearch/coconut) (Continuous Latent Space Reasoning) and vision-based code representation efficiency.
 
-![coconut](assets/coconut.png)
+## What's Here
 
-## Getting Started
-Clone repo:
+This repo contains two related experiments:
+
+### 1. Coconut: Continuous Latent Reasoning
+
+Based on the paper ["Training Large Language Models to Reason in a Continuous Latent Space"](https://arxiv.org/abs/2412.06769) by Meta AI.
+
+**The core idea**: Instead of generating chain-of-thought reasoning as text tokens, train models to reason using continuous hidden state vectors (latent thoughts).
+
+How it works:
+- Special tokens `<|start-latent|>`, `<|latent|>`, `<|end-latent|>` mark reasoning sections
+- When the model hits a `<latent>` token, instead of using its embedding, it feeds back the **hidden state from the previous position**
+- This creates a "thought loop" in continuous embedding space rather than discrete token space
+- The model learns to compress multi-step reasoning into these latent representations
+
+**Benefits**:
+- More compute-efficient (no text generation for reasoning steps)
+- Potentially more expressive (not constrained to natural language)
+- Internal reasoning is not exposed in output
+
+### 2. Vision Efficiency Test
+
+Can we represent code more efficiently as an image than as text tokens?
+
+**The experiment** (`a.py` and `low.py`):
+1. Render ~60 lines of dense PyTorch code (a CausalSelfAttention block) as a PNG image
+2. Downscale to different resolutions to test readability vs token efficiency:
+   - **512×512px** (~1300 ViT patches) - "Half-res" mode
+   - **384×384px** (~750 patches) - Native ViT resolution, break-even with text
+   - **256×256px** (~330 patches) - Extreme compression, more efficient than text if readable
+
+**The question**: At what resolution can a vision model still parse the code? If 256px works, visual code representation is strictly more token-efficient than text.
+
+## Project Structure
+
 ```
-git clone git@github.com:facebookresearch/coconut.git
-cd coconut
+coconut/
+├── coconut.py              # Core Coconut model (latent reasoning loop)
+├── run.py                  # Distributed training script (FSDP + wandb)
+├── dataset.py              # Data loading with <latent> token handling
+├── utils.py                # Config and seed utilities
+├── a.py                    # Generate code-as-image artifact
+├── low.py                  # Downscale image for efficiency testing
+├── args/                   # Training configs (GSM8K, ProntoQA, ProsQA)
+├── data/                   # ProsQA dataset
+├── preprocessing/          # Dataset preparation scripts
+└── assets/                 # Coconut diagram
 ```
 
-Setup environment:
-```
+## Quick Start
+
+### Coconut Training
+
+```bash
+# Setup
 conda create --name coconut python=3.12
 conda activate coconut
 pip install -r requirements.txt
-```
 
-The code relies on [wandb](https://wandb.ai/site/) for logging. Please log in your wandb account following this [document](https://docs.wandb.ai/ref/cli/wandb-login/) before running any experiments.
-
-## Data
-
-The data for training and evaluation should be presented as a json file like below:
-
-```python
-[
-  {
-    "question": "...",
-    "answer": "...",
-    "steps": ["...", "...", ...]
-  },
-  ...
-]
-```
-
-The file should contain a list of data points. Each data point is composed of a question (str), an answer (str), and a list of steps (str), where each of them is a string.
-
-For example, you can download and process the [GSM8K](https://arxiv.org/abs/2110.14168) dataset (with [augmented training and validation sets](https://github.com/da03/Internalize_CoT_Step_by_Step/tree/e06a32ee5e4cd117171daeb4755d2a97ece62761/data/gsm8k)) by running:
-
-```bash
+# Prepare GSM8K data
 bash preprocessing/gsm_icot.bash
-```
 
-## Arguments
-
-The configuration of a run should be specified in a yaml file (an example can be found [here](args/gsm_coconut.yaml)).
-
-- **General settings**
-
-  - **project**: Project name for wandb
-  - **save_path**: Your path to store the checkpoints
-  - **only_eval**: If true, only load a model and test on the data from `val_path` (must used along with `load_model_path`). Otherwise, train the model on `train_path` and test on `val_path` after every epoch.
-
-- **Method**
-  - **coconut**: Train coconut model
-  - **cot**: Train cot model
-  - **no_thoughts**: Train coconut (w/o thought) model
-  - **no_cot**: Train no-cot model
-
-- **Training settings**
-
-  - **c_thought**: Number of continuous thoughts for each reasoning step
-  - **epochs_per_stage**: Number of epochs for every training stage
-  - **max_latent_stage**: The maximum number of training stages (in addition to the initial stage)
-  - **pad_latent_to_max**: If the number of reasoning steps is fewer than the index of current training stage, pad the number of continuous thoughts.
-  - **save_only_improve**: Save the model only when there the best validation accuracy is updated. Recommended to set `False` for Coconut model training, because otherwise the checkpoints in the last stage might now get saved.
-  - **uniform_prob**: The probability to mix data from other stages. 0 for standard experiment, 0.3 for analysis experiment.
-  - **model_id**: Huggingface model id to load as the initialization, e.g., `openai-community/gpt2`
-  - **load_model_path**: The path to a checkpoint to load. Used in two cases: (1) for evaluation (2) to initialize coconut from a CoT-tuned model.
-  - **seed**: Random seed.
-  - **resume**: The epoch to resume. Can be used when we want to skip the initial training stages.
-  - **bf16**: Whether to use bf16 training.
-  - **train_path**: Path to the training set.
-  - **val_path**: Path to the validation or test set (depending on `only_eval`)
-  - **reset_optimizer**: Whether to reset the optimizer when swtiching training stages.
-  - **batch_size_training**: Batch size to train the model per GPU.
-  - **debug**: If true, there is no wandb and model saving. A subset of data will be used.
-  - **gradient_accumulation_steps**: Gradient accumulation steps
-  - **num_epochs**: Maximum training epoches.
-  - **lr**: Learning rate
-  - **weight_decay**: Weight decay
-
-
-## Training
-
-Run the following commands (replacing `N_GPUS` and `PATH_TO_ARGS`):
-
-```
-torchrun --nnodes 1 --nproc_per_node N_GPUS run.py PATH_TO_ARGS
-```
-
-## Reproducing Experiments
-
-Here we provide instructions to reproduce our experiments in the paper.
-
-All the commands below assume 4 * A100 (80GB) GPUs. You may change the corresponding arguments in the config file (`batch_size_training`, `gradient_accumulation_steps`) and `nproc_per_node` when launching the run, to adapt your resources.
-
-
-### GSM8K
-
-Preprocessing data:
-
-```bash
-bash preprocessing/gsm_icot.bash
-```
-
-First train the model with CoT (as the stage 0 training)
-
-```bash
+# Train CoT baseline (stage 0)
 torchrun --nnodes 1 --nproc_per_node 4 run.py args/gsm_cot.yaml
-```
 
-Select a checkpoint as the initialization of Coconut (the validation accuracy is expected to be around 40%). Replace the `load_model_path` in the [args/gsm_coconut.yaml](args/gsm_coconut.yaml) with your selected checkpoint, and run:
-
-```bash
+# Train Coconut (continuous latent reasoning)
 torchrun --nnodes 1 --nproc_per_node 4 run.py args/gsm_coconut.yaml
 ```
 
-Find the checkpoint with best validation accuracy, and put the path as `load_model_path` in [args/gsm_coconut_eval.yaml](args/gsm_coconut_eval.yaml). To evaluate:
+### Vision Efficiency Test
 
 ```bash
-torchrun --nnodes 1 --nproc_per_node 4 run.py args/gsm_coconut_eval.yaml
+# Generate high-res code image
+python a.py
+
+# Create downscaled versions for testing
+python low.py
+
+# Output: eff_test_512px.png, eff_test_384px.png, eff_test_256px.png
 ```
 
-### ProntoQA
+## Training Modes
 
-Please clone the official [github repo](https://github.com/asaparov/prontoqa/tree/f0145b867b3c106285ec9ea1941a3f6eb7c6162d) of [ProntoQA](https://arxiv.org/pdf/2210.01240) and generate a raw dataset with:
+| Mode | Description |
+|------|-------------|
+| `coconut: True` | Latent reasoning with continuous thoughts |
+| `cot: True` | Standard chain-of-thought (text reasoning) |
+| `no_thoughts: True` | Coconut architecture but 0 latent tokens |
+| `no_cot: True` | Direct answer, no reasoning |
 
-```bash
-cd prontoqa
-python run_experiment.py --model-name json --model-size dummy --ordering random --num-trials 10000 --few-shot-examples 0 --ontology fictional --min-hops 5 --max-hops 5 --hops-skip 1
-```
+## Key Parameters
 
-Then copy the generated `5hop_0shot_random.json` file to `data` directory, and preprocess the dataset with:
+- `c_thought`: Number of continuous thought tokens per reasoning step
+- `epochs_per_stage`: Training epochs before adding more latent tokens
+- `max_latent_stage`: Maximum number of reasoning steps to replace with latents
+- `pad_latent_to_max`: Pad shorter sequences to max latent count
 
-```bash
-python preprocessing/prontoqa.py
-```
+## Datasets
 
+- **GSM8K**: Grade school math problems
+- **ProntoQA**: Logical reasoning (5-hop)
+- **ProsQA**: Procedural reasoning (included in `data/`)
 
-Then run the following to train the model:
-```bash
-torchrun --nnodes 1 --nproc_per_node 4 run.py args/prontoqa_coconut.yaml
-```
+## Requirements
 
-Find the checkpoint with best validation accuracy, and put the path as `load_model_path` in [args/prosqa_coconut_eval.yaml](args/prosqa_coconut_eval.yaml). To evaluate:
+- 4× A100 80GB GPUs (for full training)
+- PyTorch 2.0+
+- Transformers
+- wandb account for logging
 
-```bash
-torchrun --nnodes 1 --nproc_per_node 4 run.py args/prosqa_coconut_eval.yaml
-```
+## References
 
-
-### ProsQA
-
-The ProsQA dataset is at [data/prosqa_*.json](data).
-
-Then run the following to train the model:
-```bash
-torchrun --nnodes 1 --nproc_per_node 4 run.py args/prosqa_coconut.yaml
-```
-
-Find the checkpoint with best validation accuracy, and put the path as `load_model_path` in [args/prosqa_coconut_eval.yaml](args/prosqa_coconut_eval.yaml). To evaluate:
-
-```bash
-torchrun --nnodes 1 --nproc_per_node 4 run.py args/prosqa_coconut_eval.yaml
-```
-
-
-
-
-## Citation
-If you use this code base in your research, please cite our paper with the following BibTex entry:
-```bibtex
-@article{hao2024training,
-  title={Training Large Language Models to Reason in a Continuous Latent Space},
-  author={Hao, Shibo and Sukhbaatar, Sainbayar and Su, DiJia and Li, Xian and Hu, Zhiting and Weston, Jason and Tian, Yuandong},
-  journal={arXiv preprint arXiv:2412.06769},
-  year={2024}
-}
-```
+- [Coconut Paper](https://arxiv.org/abs/2412.06769)
+- [Original Coconut Repo](https://github.com/facebookresearch/coconut)
+- [GSM8K Dataset](https://arxiv.org/abs/2110.14168)
+- [ProntoQA Dataset](https://arxiv.org/abs/2210.01240)
 
 ## License
-This code is released under the MIT license (see [LICENSE](LICENSE)).
+
+MIT License (see [LICENSE](LICENSE))
